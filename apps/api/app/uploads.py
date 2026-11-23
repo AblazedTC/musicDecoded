@@ -21,7 +21,7 @@ GET_EXPIRES = 300
 
 
 class UploadRequest(BaseModel):
-    contentType: Literal["audio/mpeg", "audio/mp4", "audio/aac", "audio/wav", "audio/x-wav", "audio/flac", "audio/ogg"]
+    contentType: Literal["audio/mpeg", "audio/mp4", "audio/aac", "audio/wav", "audio/x-wav", "audio/flac", "audio/ogg", "audio/webm"]
     sizeBytes: int = Field(ge=1)  # the upper bound is a 413, not a 400 (below)
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
 

@@ -37,6 +37,7 @@ class JobRequest(BaseModel):
     videoId: str | None = None
     soundcloudUrl: str | None = Field(default=None, max_length=500)
     title: str | None = Field(default=None, max_length=500)
+    cacheOnly: bool = False  # youtube only: 200 if cached, else 404; never queues (T-710)
 
 
 class JobOut(BaseModel):
@@ -75,6 +76,10 @@ def _dedupe_key(body: JobRequest, user: User, db: Session) -> tuple[str, str | N
     if body.source == "youtube":
         if not body.videoId or not _VIDEO_ID.match(body.videoId):
             raise ApiError(400, "bad_request", "videoId must be an 11-character YouTube video id")
+        if body.uploadId and not body.cacheOnly:  # audio fetched on the device (T-710)
+            if not get_settings().device_youtube_fetch:
+                raise ApiError(403, "feature_disabled", "Device-fetched YouTube audio is not enabled")
+            return f"yt:{body.videoId}", owned_upload(db, user, body.uploadId).object_key
         return f"yt:{body.videoId}", None
     if not get_settings().soundcloud_enabled:
         raise ApiError(403, "feature_disabled", "SoundCloud is not enabled")
@@ -96,6 +101,8 @@ def _take_quota(r: redis.Redis, user: User) -> None:
 @router.post("", status_code=status.HTTP_202_ACCEPTED, responses={200: {"model": JobOut}})
 def create_job(body: JobRequest, response: Response, user: Annotated[User, Depends(current_user)],
                db: Annotated[Session, Depends(get_db)], r: Annotated[redis.Redis, Depends(get_redis)]) -> JobOut:
+    if body.cacheOnly and body.source != "youtube":
+        raise ApiError(400, "bad_request", "cacheOnly is only supported for source youtube")
     dedupe, upload_key = _dedupe_key(body, user, db)
     by_key = select(Track).where(Track.dedupe_key == dedupe)
     track = db.scalar(by_key)
@@ -108,6 +115,9 @@ def create_job(body: JobRequest, response: Response, user: Annotated[User, Depen
         response.status_code = status.HTTP_200_OK
         return _job_out(job, track)
 
+    if body.cacheOnly:
+        raise not_found("Analysis")
+
     if track is not None:  # the caller already has this track in flight: return that job
         active = db.scalar(select(Job).where(Job.track_id == track.id, Job.user_id == user.id,
                                              Job.status.in_(ACTIVE)).order_by(Job.created_at.desc()))
@@ -116,14 +126,17 @@ def create_job(body: JobRequest, response: Response, user: Annotated[User, Depen
 
     _take_quota(r, user)
     if track is None:
-        track = Track(source=body.source, dedupe_key=dedupe,
-                      title=body.title if body.source in ("file", "recording") else None)
+        track = Track(source=body.source, dedupe_key=dedupe)
         db.add(track)
         try:
             db.flush()
         except IntegrityError:  # a concurrent request created the same track
             db.rollback()
             track = db.scalar(by_key)
+    if upload_key and track.title is None:  # file/recording, or youtube fetched on the device: no yt-dlp metadata
+        track.title = body.title
+        if body.source == "youtube":
+            track.thumbnail_url = f"https://i.ytimg.com/vi/{body.videoId}/hqdefault.jpg"
     job = Job(track_id=track.id, user_id=user.id)
     db.add(job)
     db.commit()

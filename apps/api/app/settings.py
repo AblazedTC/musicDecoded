@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     # Feature flags (ClientConfig). OFFLINE_STREAM_AUDIO is PLAN.md R-1.
     offline_stream_audio: bool = False
     soundcloud_enabled: bool = False
+    device_youtube_fetch: bool = False  # T-710: apps fetch YouTube audio on the device and upload it
 
     # YouTube Data API v3 key (PLAN.md D-4). No dev default: unset = search returns 403 feature_disabled.
     youtube_api_key: str = ""

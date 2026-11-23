@@ -14,7 +14,8 @@ def test_guest_config_defaults(client, guest):
     headers, body = guest
     r = client.get("/config", headers=headers)
     assert r.status_code == 200
-    assert r.json() == {"offlineStreamAudio": False, "soundcloudEnabled": False, "maxUploadBytes": 104857600,
+    assert r.json() == {"offlineStreamAudio": False, "soundcloudEnabled": False, "deviceYoutubeFetch": False,
+                        "maxUploadBytes": 104857600,
                         "plan": "free", "limits": {"dailyJobs": 10, "jobsUsedToday": 0}}
 
 
@@ -37,8 +38,10 @@ def test_account_and_pro_limits(client):
 def test_flags_come_from_env(client, guest, monkeypatch):
     monkeypatch.setattr(get_settings(), "offline_stream_audio", True)
     monkeypatch.setattr(get_settings(), "soundcloud_enabled", True)
+    monkeypatch.setattr(get_settings(), "device_youtube_fetch", True)
     body = client.get("/config", headers=guest[0]).json()
     assert body["offlineStreamAudio"] is True and body["soundcloudEnabled"] is True
+    assert body["deviceYoutubeFetch"] is True
 
 
 def test_limit_env_parsing(monkeypatch):
