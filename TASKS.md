@@ -639,3 +639,24 @@ Small, self-contained tasks for new contributors. Each one has a GitHub issue la
 - Acceptance:
   - [ ] Up next counts the beats until the next chord correctly from any position, including before the first chord; unit test on both apps
 
+### T-710 Fetch YouTube audio on the device, then upload
+- Lane: contracts → api → worker → android / ios · Status: todo · Owner: — · Deps: —
+- Goal: Owner decision 2026-11-22: do what Chord ai does (Android 2.8.19 bundles yt-dlp 2026.7.4 via Chaquopy, `player_client: [android, web]`, `bestaudio[filesize<50M]`). A phone's residential IP avoids the datacenter bot check (PLAN.md R-8, T-309). Supersedes T-308's "no downloads from the device" when the flag is on; R-1 / T-501 still decide store builds.
+- Acceptance:
+  - [ ] contracts: `JobRequest` for `youtube` accepts an optional `uploadId` (audio fetched on the device); `ClientConfig.deviceYoutubeFetch` (boolean)
+  - [ ] api: `deviceYoutubeFetch` from env `DEVICE_YOUTUBE_FETCH` (default false); a youtube job with `uploadId` is still cached by `videoId`; tested
+  - [ ] worker: a youtube job with `uploadId` analyzes the upload and skips yt-dlp; without one, the server fetch stays as the fallback; tested
+  - [ ] android: when the flag is on, fetch bestaudio with yt-dlp in Chaquopy (android client, no JS runtime needed), upload, start the job with `videoId` + `uploadId`, delete the local file unless `offlineStreamAudio`; on fetch failure, fall back to a plain `videoId` job
+  - [ ] ios: same behavior; try YouTubeKit (native Swift InnerTube) before embedding Python
+  - [ ] PLAN.md D-8 / R-8 updated to describe the device fetch
+- Notes: New deps: Chaquopy + yt-dlp (Android) and YouTubeKit (iOS), because neither platform can fetch YouTube streams natively. yt-dlp fixes now ship as app updates; the server fallback covers the gap.
+
+### T-711 Run the analysis models on the device (later)
+- Lane: worker → android / ios · Status: todo · Owner: — · Deps: T-710, T-115
+- Goal: Chord ai runs chords, beats and stems on the phone (LiteRT models + native Demucs), so it has no per-song compute cost and works offline. Revisit when T-115's cost numbers say server analysis is too expensive. Not now: owner is focused on the bot problem (2026-11-22).
+- Acceptance:
+  - [ ] worker: chord + beat models exported to LiteRT (Android) and Core ML (iOS); weights licenses checked (PLAN.md R-7)
+  - [ ] Device output matches the worker on `data/sunnydays.mp3` and validates against `contracts/analysis.schema.json`
+  - [ ] apps: analyze on the device and upload the analysis file so the global cache keeps working
+- Notes:
+
