@@ -640,7 +640,7 @@ Small, self-contained tasks for new contributors. Each one has a GitHub issue la
   - [ ] Up next counts the beats until the next chord correctly from any position, including before the first chord; unit test on both apps
 
 ### T-710 Fetch YouTube audio on the device, then upload
-- Lane: contracts → api → worker → android / ios · Status: todo · Owner: — · Deps: —
+- Lane: contracts → api → worker → android / ios · Status: in-progress · Owner: claude · Deps: —
 - Goal: Owner decision 2026-11-22: do what Chord ai does (Android 2.8.19 bundles yt-dlp 2026.7.4 via Chaquopy, `player_client: [android, web]`, `bestaudio[filesize<50M]`). A phone's residential IP avoids the datacenter bot check (PLAN.md R-8, T-309). Supersedes T-308's "no downloads from the device" when the flag is on; R-1 / T-501 still decide store builds.
 - Acceptance:
   - [ ] contracts: `JobRequest` for `youtube` accepts an optional `uploadId` (audio fetched on the device); `ClientConfig.deviceYoutubeFetch` (boolean)
