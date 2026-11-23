@@ -15,6 +15,7 @@ import com.musicdecoded.mobile.network.Kind
 import com.musicdecoded.mobile.network.Plan
 import com.musicdecoded.mobile.network.TranscriptionApiService
 import com.musicdecoded.mobile.network.createHttpClient
+import com.musicdecoded.mobile.sources.youtube.YouTubeAudioFetcher
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
@@ -70,6 +71,10 @@ private class FakeServer {
     var uploadCount = 0
     var createJobStatus = HttpStatusCode.Accepted
     var createJobBody = job("queued")
+    /** Scripted (status, body) for successive `POST /jobs`, before falling back to [createJobBody]. */
+    val jobResponses = ArrayDeque<Pair<HttpStatusCode, String>>()
+    val jobBodies = mutableListOf<String>()
+    var configBody: String? = null
     /** Responses for successive `GET /jobs/{id}`; the last one repeats. */
     val pollResponses = ArrayDeque<String>()
 
@@ -88,8 +93,11 @@ private class FakeServer {
             }
             "POST api.test/jobs" -> {
                 bodies["jobs"] = String(request.body.toByteArray())
-                respond(createJobBody, createJobStatus, jsonHeaders)
+                jobBodies += bodies.getValue("jobs")
+                val (status, body) = jobResponses.removeFirstOrNull() ?: (createJobStatus to createJobBody)
+                respond(body, status, jsonHeaders)
             }
+            "GET api.test/config" -> respond(configBody ?: error("No config scripted"), HttpStatusCode.OK, jsonHeaders)
             "GET api.test/jobs/job-1", "GET api.test/jobs/job-2" -> {
                 val body = if (pollResponses.size > 1) pollResponses.removeFirst() else pollResponses.first()
                 respond(body, HttpStatusCode.OK, jsonHeaders)
@@ -122,10 +130,14 @@ class TranscriptionRepositoryTest {
     private lateinit var filesDir: File
     private lateinit var repository: TranscriptionRepository
 
-    private fun setUp() {
+    private suspend fun setUp(deviceYoutubeFetch: Boolean? = null, fetcher: YouTubeAudioFetcher? = null) {
         filesDir = folder.newFolder("files")
         val http = createHttpClient(server.engine, debugLogging = false)
         val auth = AuthRepository(AuthApiService(http, BASE), ConfigApiService(http, BASE), FixedSessionStore())
+        if (deviceYoutubeFetch != null) {
+            server.configBody = """{"offlineStreamAudio":false,"maxUploadBytes":104857600,"deviceYoutubeFetch":$deviceYoutubeFetch,"plan":"free","limits":{"dailyJobs":10,"jobsUsedToday":0}}"""
+            auth.refreshConfig()
+        }
         repository = TranscriptionRepository(
             TranscriptionApiService(http, BASE),
             auth,
@@ -134,6 +146,7 @@ class TranscriptionRepositoryTest {
             filesDir,
             { trackId, replace -> scheduled += trackId to replace },
             clock = { now },
+            youTubeFetcher = fetcher,
         )
     }
 
@@ -429,5 +442,80 @@ class TranscriptionRepositoryTest {
             assertEquals(TranscriptionRepository.SOUNDCLOUD_DISABLED, e.message)
         }
         assertNull(dao.get("track-1"))
+    }
+
+    // T-710: YouTube audio fetched on the device
+
+    private val notCached = HttpStatusCode.NotFound to """{"code":"not_found","message":"Analysis not found"}"""
+
+    /** A fetcher that writes `yt-<id>.m4a` like youtube_fetch.py, and remembers the file. */
+    private class FakeFetcher(private val error: Exception? = null) : YouTubeAudioFetcher {
+        val calls = mutableListOf<String>()
+        var file: File? = null
+        override suspend fun fetch(videoId: String, dir: File): File {
+            calls += videoId
+            error?.let { throw it }
+            dir.mkdirs()
+            return File(dir, "yt-$videoId.m4a").apply { writeText("audio") }.also { file = it }
+        }
+    }
+
+    private fun jobBody(i: Int): JsonObject = ApiJson.parseToJsonElement(server.jobBodies[i]).jsonObject
+
+    @Test fun deviceFetchUploadsTheAudioAndDeletesIt() = runTest {
+        val fetcher = FakeFetcher()
+        setUp(deviceYoutubeFetch = true, fetcher = fetcher)
+        server.jobResponses += notCached
+
+        val trackId = repository.startYouTube("dQw4w9WgXcQ", "Sunny Days", null, null)
+
+        assertEquals("track-1", trackId)
+        assertEquals(listOf("dQw4w9WgXcQ"), fetcher.calls)
+        assertEquals("true", jobBody(0)["cacheOnly"]!!.jsonPrimitive.content)
+        assertEquals("audio/mp4", body("uploads")["contentType"]!!.jsonPrimitive.content)
+        assertEquals("audio", server.bodies["put"])
+        val upload = jobBody(1)
+        assertEquals("youtube", upload["source"]!!.jsonPrimitive.content)
+        assertEquals("dQw4w9WgXcQ", upload["videoId"]!!.jsonPrimitive.content)
+        assertEquals("up-1", upload["uploadId"]!!.jsonPrimitive.content)
+        assertEquals("Sunny Days", upload["title"]!!.jsonPrimitive.content)
+        assertNull(upload["cacheOnly"])
+        assertFalse(fetcher.file!!.exists()) // PLAN.md R-1: no YouTube audio stays on the device
+        assertNull(dao.get(trackId)!!.localAudioPath)
+    }
+
+    @Test fun deviceFetchReusesACachedAnalysisWithoutDownloading() = runTest {
+        val fetcher = FakeFetcher()
+        setUp(deviceYoutubeFetch = true, fetcher = fetcher)
+        server.jobResponses += HttpStatusCode.OK to job("complete", progress = 100)
+
+        repository.startYouTube("dQw4w9WgXcQ", "Sunny Days", null, null)
+
+        assertTrue(fetcher.calls.isEmpty())
+        assertEquals(1, server.jobBodies.size)
+        assertEquals(0, server.count("POST", "/uploads"))
+    }
+
+    @Test fun failedDeviceFetchFallsBackToTheServerFetch() = runTest {
+        setUp(deviceYoutubeFetch = true, fetcher = FakeFetcher(error = RuntimeException("bot check")))
+        server.jobResponses += notCached
+
+        repository.startYouTube("dQw4w9WgXcQ", "Sunny Days", null, null)
+
+        assertEquals(2, server.jobBodies.size)
+        assertNull(jobBody(1)["uploadId"])
+        assertNull(jobBody(1)["cacheOnly"])
+        assertEquals(0, server.count("POST", "/uploads"))
+    }
+
+    @Test fun deviceFetchIsOffUnlessTheServerTurnsItOn() = runTest {
+        val fetcher = FakeFetcher()
+        setUp(deviceYoutubeFetch = false, fetcher = fetcher)
+
+        repository.startYouTube("dQw4w9WgXcQ", "Sunny Days", null, null)
+
+        assertTrue(fetcher.calls.isEmpty())
+        assertEquals(1, server.jobBodies.size)
+        assertNull(jobBody(0)["cacheOnly"])
     }
 }

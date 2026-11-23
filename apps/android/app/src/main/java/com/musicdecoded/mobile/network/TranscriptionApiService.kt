@@ -26,7 +26,7 @@ data class UploadRequest(val contentType: String, val sizeBytes: Long, val sha25
 @Serializable
 data class UploadTarget(val uploadId: String, val putUrl: String, val expiresAt: String)
 
-/** `JobRequest` in contracts/openapi.yaml: `uploadId` for file/recording, `videoId` for youtube. */
+/** `JobRequest` in contracts/openapi.yaml: `uploadId` for file/recording, `videoId` (+ optional `uploadId`) for youtube. */
 @Serializable
 data class JobRequest(
     val source: Source,
@@ -34,6 +34,8 @@ data class JobRequest(
     val videoId: String? = null,
     val soundcloudUrl: String? = null,
     val title: String? = null,
+    /** youtube only: 200 if already analyzed, else 404; never queues (T-710). */
+    val cacheOnly: Boolean = false,
 )
 
 /** `Job` in contracts/openapi.yaml. */
