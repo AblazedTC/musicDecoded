@@ -229,6 +229,23 @@ def test_streaming_source(validate, source, ids, url, ref):
     assert not fetch.calls[0][1].exists()  # fetched audio deleted with the temp dir
 
 
+def test_device_fetched_youtube_skips_yt_dlp(validate):  # T-710
+    fetch = FakeFetch()
+    worker, _, s3, jobs, _ = make(validate, fetch=fetch)
+    worker.handle(message(source="youtube", upload_key="uploads/u1", video_id="dQw4w9WgXcQ"))
+
+    assert jobs.job["status"] == "complete" and fetch.calls == []
+    saved = json.loads(s3.objects["analysis/t1.json"])
+    assert (saved["meta"]["source"], saved["meta"]["sourceRef"]) == ("youtube", "dQw4w9WgXcQ")
+    assert "audio_key" not in jobs.track
+
+
+def test_device_fetched_youtube_audio_is_stored_when_offline_flag_is_on(validate):
+    worker, _, s3, jobs, _ = make(validate, store_stream_audio=True)
+    worker.handle(message(source="youtube", upload_key="uploads/u1", video_id="dQw4w9WgXcQ"))
+    assert jobs.track["audio_key"] == "extracted-audio/t1.m4a" and s3.objects["extracted-audio/t1.m4a"] == b"m4a:mp3-bytes"
+
+
 @pytest.mark.parametrize("ext", ["m4a", "webm"])
 def test_offline_stream_audio_is_stored(validate, ext):
     worker, _, s3, jobs, _ = make(validate, fetch=FakeFetch(ext=ext), store_stream_audio=True)
