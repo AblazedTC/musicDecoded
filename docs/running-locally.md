@@ -161,5 +161,6 @@ Set by `docker-compose.yml` for the containers. Set them yourself when running t
 | `S3_SECRET_KEY`          | api, worker | S3 secret key (MinIO root password locally). |
 | `OFFLINE_STREAM_AUDIO`   | api, worker | `false` by default. When `true`, streaming-source audio is kept for offline play (PLAN.md R-1). |
 | `SOUNDCLOUD_ENABLED`     | api         | `false` by default. Enables the SoundCloud source. |
+| `DEVICE_YOUTUBE_FETCH`   | api         | `false` by default. When `true`, apps fetch YouTube audio on the device and upload it, avoiding the datacenter bot check (T-710, PLAN.md R-8). Still subject to R-1 for store builds. |
 | `YOUTUBE_API_KEY`        | api         | YouTube Data API key for search. Set it in your own environment; never commit it. |
 | `REVENUECAT_WEBHOOK_SECRET` | api      | Shared secret RevenueCat sends as `Authorization: Bearer <secret>` on `POST /billing/revenuecat`. Unset = the webhook returns 404 (billing off). Never commit it. |
