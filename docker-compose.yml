@@ -79,6 +79,7 @@ services:
       S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
       OFFLINE_STREAM_AUDIO: ${OFFLINE_STREAM_AUDIO:-false} # PLAN.md R-1: keep false for store builds
       SOUNDCLOUD_ENABLED: ${SOUNDCLOUD_ENABLED:-false}
+      DEVICE_YOUTUBE_FETCH: ${DEVICE_YOUTUBE_FETCH:-false} # T-710: apps fetch YouTube audio on the device
       LIMIT_GUEST: ${LIMIT_GUEST:-10}
       LIMIT_FREE: ${LIMIT_FREE:-50}
       LIMIT_PRO: ${LIMIT_PRO:-}
