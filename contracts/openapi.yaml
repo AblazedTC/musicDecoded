@@ -103,7 +103,7 @@ paths:
   # ---------- uploads & jobs ----------
   /uploads:
     post:
-      summary: Get a presigned URL to upload user-owned audio (file or recording)
+      summary: Get a presigned URL to upload audio (file, recording, or YouTube audio fetched on the device)
       requestBody:
         required: true
         content:
@@ -112,7 +112,7 @@ paths:
               type: object
               required: [contentType, sizeBytes, sha256]
               properties:
-                contentType: { enum: [audio/mpeg, audio/mp4, audio/aac, audio/wav, audio/x-wav, audio/flac, audio/ogg] }
+                contentType: { enum: [audio/mpeg, audio/mp4, audio/aac, audio/wav, audio/x-wav, audio/flac, audio/ogg, audio/webm] }
                 sizeBytes: { type: integer, minimum: 1, maximum: 104857600 }
                 sha256: { type: string, pattern: "^[a-f0-9]{64}$", description: "Lowercase hex SHA-256 of the bytes; the server dedupes analysis on it" }
       responses:
@@ -159,6 +159,11 @@ paths:
         Creates or reuses a track and queues analysis. If an analysis already exists for the same
         content (same sha256, videoId, or SoundCloud URL), the response is 200 with status `complete`
         and no work is queued.
+
+        YouTube audio fetched on the device (`ClientConfig.deviceYoutubeFetch`, T-710):
+        1. `{source: youtube, videoId, cacheOnly: true}`: 200 if cached, otherwise 404 and nothing is queued.
+        2. Fetch the audio on the device, upload it (`POST /uploads`), then `{source: youtube, videoId, uploadId, title}`.
+        3. If the device fetch fails, `{source: youtube, videoId}` falls back to the server fetch.
       requestBody:
         required: true
         content:
@@ -182,7 +187,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "404":
-          description: "`uploadId` doesn't exist or belongs to another user"
+          description: "`uploadId` doesn't exist or belongs to another user, or `cacheOnly` and there's no analysis yet"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -382,6 +387,7 @@ components:
         offlineStreamAudio: { type: boolean, description: "R-1 flag. false in store builds." }
         maxUploadBytes: { type: integer }
         soundcloudEnabled: { type: boolean }
+        deviceYoutubeFetch: { type: boolean, description: "T-710: apps fetch YouTube audio on the device and upload it (JobRequest.uploadId). false = server fetch only" }
         plan: { $ref: "#/components/schemas/Plan" }
         limits:
           type: object
@@ -418,10 +424,11 @@ components:
       required: [source]
       properties:
         source: { enum: [file, recording, youtube, soundcloud] }
-        uploadId: { type: string, description: "Required for file/recording" }
+        uploadId: { type: string, description: "Required for file/recording. Optional for youtube: audio fetched on the device, so the worker skips yt-dlp" }
         videoId: { type: string, description: "Required for youtube" }
+        cacheOnly: { type: boolean, default: false, description: "youtube only: 200 with the cached analysis, or 404 `not_found`. Never queues work or counts toward the limit" }
         soundcloudUrl: { type: string, format: uri, description: "Required for soundcloud" }
-        title: { type: string, description: "Client-side display title for file/recording" }
+        title: { type: string, description: "Client-side display title for file/recording, and for youtube with `uploadId` (no yt-dlp metadata then)" }
 
     Job:
       type: object

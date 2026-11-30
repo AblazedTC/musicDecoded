@@ -44,7 +44,7 @@ Owned by the `contracts` lane. Wire formats are defined in `contracts/` and this
 ## 3. Object storage
 
 ```
-uploads/{uploadId}                  user audio (files/recordings)
+uploads/{uploadId}                  user audio (files/recordings, YouTube audio fetched on the device)
 analysis/{trackId}.json             analysis v1
 extracted-audio/{trackId}.m4a       streaming-source audio, ONLY when OFFLINE_STREAM_AUDIO=true
 ```
@@ -70,3 +70,5 @@ rate:{userId}:{yyyymmdd}      INT    job count                        (TTL 2 day
   "storeExtractedAudio": false
 }
 ```
+
+A `youtube` message with `uploadKey` set means the device fetched the audio (T-710): the worker analyzes the upload and skips yt-dlp.
