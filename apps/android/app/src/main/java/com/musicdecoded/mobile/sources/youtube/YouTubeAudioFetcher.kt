@@ -13,12 +13,13 @@ fun interface YouTubeAudioFetcher {
     suspend fun fetch(videoId: String, dir: File): File
 }
 
-/** yt-dlp through Chaquopy (`src/main/python/youtube_fetch.py`). */
+/** yt-dlp through Chaquopy (`src/main/python/youtube_fetch.py`), with the bundled QuickJS (`libqjs.so`). */
 class YtDlpAudioFetcher(private val context: Context) : YouTubeAudioFetcher {
     override suspend fun fetch(videoId: String, dir: File): File = withContext(Dispatchers.IO) {
         if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))
         dir.mkdirs()
-        val path = Python.getInstance().getModule("youtube_fetch").callAttr("fetch", videoId, dir.absolutePath)
+        val qjs = File(context.applicationInfo.nativeLibraryDir, "libqjs.so").absolutePath
+        val path = Python.getInstance().getModule("youtube_fetch").callAttr("fetch", videoId, dir.absolutePath, qjs)
         File(path.toString())
     }
 }

@@ -52,6 +52,10 @@ android {
         buildConfigField("String", "REVENUECAT_API_KEY", "\"$revenueCatApiKey\"")
     }
 
+    // libqjs.so is the QuickJS executable (quickjs-ng v0.18.0, static linux builds), not a library. Android
+    // only lets apps run files from nativeLibraryDir, and extracts them there only with legacy packaging.
+    packaging { jniLibs { useLegacyPackaging = true } }
+
     signingConfigs {
         if (uploadStoreFile != null) {
             create("upload") {
@@ -127,7 +131,11 @@ android {
 chaquopy {
     defaultConfig {
         version = "3.13"
-        pip { install("yt-dlp==2026.10.26") }
+        // yt-dlp-ejs: the YouTube challenge scripts, run by QuickJS (src/main/jniLibs/*/libqjs.so).
+        pip {
+            install("yt-dlp==2026.10.26")
+            install("yt-dlp-ejs==0.8.0")
+        }
     }
 }
 
