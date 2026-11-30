@@ -42,6 +42,8 @@ struct ClientConfig: Codable, Sendable, Equatable {
     var soundcloudEnabled: Bool?
     var plan: Plan
     var limits: Limits
+    /// T-710: fetch YouTube audio on this device and upload it. Missing means `false`.
+    var deviceYoutubeFetch: Bool?
 }
 
 /// Body of `POST /uploads`.
@@ -60,14 +62,17 @@ struct UploadTarget: Decodable, Sendable, Equatable {
     var expiresAt: String
 }
 
-/// `JobRequest`. `uploadId` for file/recording, `videoId` for youtube, `soundcloudUrl` for soundcloud.
+/// `JobRequest`. `uploadId` for file/recording, `videoId` for youtube (plus `uploadId` when the
+/// device fetched the audio, T-710), `soundcloudUrl` for soundcloud.
 struct JobRequest: Encodable, Sendable, Equatable {
     var source: Analysis.Source
     var uploadId: String?
     var videoId: String?
     var soundcloudUrl: String?
-    /// Display title for file/recording.
+    /// Display title for file/recording, and youtube with `uploadId`.
     var title: String?
+    /// youtube only: `200` with a cached analysis, else `404` and nothing is queued.
+    var cacheOnly: Bool?
 }
 
 /// `Job`.

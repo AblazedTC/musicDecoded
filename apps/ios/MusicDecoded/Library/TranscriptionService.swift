@@ -38,6 +38,8 @@ final class TranscriptionService {
     private let analysisStore: AnalysisStore
     private let timing: PollTiming
     private let backgroundActivity: BackgroundActivity?
+    /// T-710: fetches YouTube audio on the device when the server turns it on. `nil` = always the server fetch.
+    private let youTubeAudio: YouTubeAudioFetch?
     /// Called when a job finished and its analysis is saved (triggers a sync, PLAN.md §5.2).
     private let onJobComplete: @MainActor () -> Void
 
@@ -58,6 +60,7 @@ final class TranscriptionService {
         audioDirectory: URL,
         timing: PollTiming = PollTiming(),
         backgroundActivity: BackgroundActivity? = nil,
+        youTubeAudio: YouTubeAudioFetch? = nil,
         onJobComplete: @escaping @MainActor () -> Void = {}
     ) {
         self.session = session
@@ -66,6 +69,7 @@ final class TranscriptionService {
         self.audioDirectory = audioDirectory
         self.timing = timing
         self.backgroundActivity = backgroundActivity
+        self.youTubeAudio = youTubeAudio
         self.onJobComplete = onJobComplete
     }
 
@@ -113,13 +117,20 @@ final class TranscriptionService {
         }
     }
 
-    /// Requests the analysis of a YouTube video (T-304i): no upload, the worker fetches the audio
-    /// by videoId. Then the same polling as `start`. Returns the trackId once the job exists.
-    /// The LibraryItem has no local audio (PLAN.md R-1); the player streams the official embed.
+    /// Requests the analysis of a YouTube video (T-304i): by videoId, with the audio fetched on the
+    /// device or by the worker (`youTubeJob`). Then the same polling as `start`. Returns the trackId
+    /// once the job exists. The LibraryItem has no local audio (PLAN.md R-1); the player streams
+    /// the official embed.
     @discardableResult
     func startYouTube(_ video: VideoSummary) async throws -> String {
-        try await userFacing { () async throws -> String in
-            let job = try await createYouTubeJob(videoId: video.videoId)
+        let end = backgroundActivity?("Fetch YouTube audio")
+        defer { end?() }
+        return try await userFacing { () async throws -> String in
+            let job = try await youTubeJob(
+                videoId: video.videoId,
+                title: video.title.isEmpty ? nil : video.title,
+                durationSec: video.durationSec.map(Double.init)
+            )
             guard Transcription.isSafeTrackId(job.trackId) else {
                 throw TranscriptionError(message: Transcription.genericMessage)
             }
@@ -191,7 +202,8 @@ final class TranscriptionService {
                     guard let videoId = item.sourceRef else {
                         throw TranscriptionError(message: Transcription.genericMessage)
                     }
-                    let job = try await createYouTubeJob(videoId: videoId)
+                    let title = item.title == Transcription.youtubeFallbackTitle ? nil : item.title
+                    let job = try await youTubeJob(videoId: videoId, title: title, durationSec: item.durationSec)
                     begin(item, job)
                 } catch let error as CancellationError {
                     throw error
@@ -394,8 +406,42 @@ final class TranscriptionService {
         }
     }
 
-    private func createYouTubeJob(videoId: String) async throws -> Job {
-        let body = JobRequest(source: .youtube, videoId: videoId)
+    /// A YouTube job (T-710). With `deviceYoutubeFetch` on: reuse a cached analysis if there is one,
+    /// otherwise fetch the audio here and upload it, so YouTube sees the user's IP (PLAN.md R-8).
+    /// Any device-side failure falls back to the worker fetching by videoId. The local copy is
+    /// always deleted: the player streams the embed (PLAN.md R-1).
+    private func youTubeJob(videoId: String, title: String?, durationSec: Double?) async throws -> Job {
+        // Over the worker's 10-minute limit: let the server say so.
+        guard let youTubeAudio, session.config?.deviceYoutubeFetch == true, (durationSec ?? 0) <= 600 else {
+            return try await createYouTubeJob(videoId: videoId)
+        }
+        do {
+            return try await createYouTubeJob(videoId: videoId, cacheOnly: true)
+        } catch let error as APIError where error.status == 404 {
+            // Not analyzed yet.
+        }
+        let file: URL
+        do {
+            file = try await youTubeAudio(videoId, audioDirectory)
+        } catch let error as CancellationError {
+            throw error
+        } catch {
+            return try await createYouTubeJob(videoId: videoId)
+        }
+        defer { try? FileManager.default.removeItem(at: file) }
+        do {
+            let uploadId = try await upload(file)
+            let body = JobRequest(source: .youtube, uploadId: uploadId, videoId: videoId, title: title)
+            return try await session.authorized { api, token in
+                try await api.createJob(body, token: token)
+            }
+        } catch let error as APIError where error.code == .featureDisabled {
+            return try await createYouTubeJob(videoId: videoId)
+        }
+    }
+
+    private func createYouTubeJob(videoId: String, cacheOnly: Bool? = nil) async throws -> Job {
+        let body = JobRequest(source: .youtube, videoId: videoId, cacheOnly: cacheOnly)
         return try await session.authorized { api, token in
             try await api.createJob(body, token: token)
         }

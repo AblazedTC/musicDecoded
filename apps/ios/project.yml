@@ -21,10 +21,16 @@ settings:
 packages:
   MusicDecodedCore:
     path: Packages/MusicDecodedCore
-  # The only third-party dependency (PLAN.md §9): App Store purchases with a cross-store entitlement backend.
+  # PLAN.md §9: App Store purchases with a cross-store entitlement backend.
   RevenueCat:
     url: https://github.com/RevenueCat/purchases-ios-spm
     exactVersion: 5.95.0
+  # T-710: YouTube audio on the device (PLAN.md R-8). iOS can't run yt-dlp, so this Swift extractor
+  # (MIT) does it, solving YouTube's JS challenges in JavaScriptCore. Pinned to main for
+  # Stream.waitUntilAvailable() (preroll ads); move to the first release after 0.4.10 that has it.
+  YouTubeKit:
+    url: https://github.com/alexeichhorn/YouTubeKit
+    revision: 7e06ef7aa5bf3498491dd2318cb3b2fb829d87d8
 
 targets:
   MusicDecoded:
@@ -47,6 +53,7 @@ targets:
       - package: MusicDecodedCore
       - package: RevenueCat
         product: RevenueCat
+      - package: YouTubeKit
     info:
       path: Generated/MusicDecoded-Info.plist
       properties:
