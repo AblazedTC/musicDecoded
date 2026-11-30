@@ -50,6 +50,7 @@ enum Transcription {
         case "wav": "audio/wav"
         case "flac": "audio/flac"
         case "ogg", "oga", "opus": "audio/ogg"
+        case "webm": "audio/webm"
         default: nil
         }
     }

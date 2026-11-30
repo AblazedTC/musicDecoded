@@ -1,5 +1,6 @@
 import Foundation
 import MusicDecodedCore
+import os
 import SwiftData
 import Testing
 @testable import MusicDecoded
@@ -33,19 +34,62 @@ struct TranscriptionServiceTests {
 
     // MARK: - Helpers
 
-    private func makeService(_ handler: @escaping StubURLProtocol.Handler) -> TranscriptionService {
+    /// `deviceYoutubeFetch`: the cached `/config` value (T-710); `nil` = no cached config.
+    private func makeService(
+        deviceYoutubeFetch: Bool? = nil,
+        youTubeAudio: YouTubeAudioFetch? = nil,
+        _ handler: @escaping StubURLProtocol.Handler
+    ) -> TranscriptionService {
+        let defaults = UserDefaults(suiteName: "TranscriptionServiceTests-\(UUID().uuidString)")!
+        if let deviceYoutubeFetch {
+            defaults.set(json("""
+            {"offlineStreamAudio": false, "maxUploadBytes": 104857600, "plan": "free",
+             "limits": {"dailyJobs": 10, "jobsUsedToday": 0}, "deviceYoutubeFetch": \(deviceYoutubeFetch)}
+            """), forKey: "clientConfig")
+        }
         let session = SessionStore(
             api: StubURLProtocol.client(handler),
             secureStore: InMemorySecureStore(["deviceId": "device-1", "token": "token-1"]),
-            defaults: UserDefaults(suiteName: "TranscriptionServiceTests-\(UUID().uuidString)")!
+            defaults: defaults
         )
         return TranscriptionService(
             session: session,
             context: container.mainContext,
             analysisStore: analysisStore,
             audioDirectory: audioDirectory,
-            timing: .init(fast: .milliseconds(1), slow: .milliseconds(1), backOffAfter: .milliseconds(5))
+            timing: .init(fast: .milliseconds(1), slow: .milliseconds(1), backOffAfter: .milliseconds(5)),
+            youTubeAudio: youTubeAudio
         )
+    }
+
+    /// The `POST /jobs` bodies, in order, as JSON objects.
+    private func jobBodies(_ log: RequestLog) throws -> [NSDictionary] {
+        try log.all.filter { $0.route == "POST /jobs" }.map { entry in
+            try #require(try JSONSerialization.jsonObject(with: try #require(entry.body)) as? NSDictionary)
+        }
+    }
+
+    private static let video = VideoSummary(
+        videoId: "dQw4w9WgXcQ",
+        title: "Never Gonna Give You Up",
+        channelTitle: "Rick Astley",
+        thumbnailUrl: URL(string: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg")!,
+        durationSec: 213
+    )
+
+    /// A fake device fetch that writes a small m4a and records the file.
+    private func fakeFetch(_ calls: OSAllocatedUnfairLock<[URL]>) -> YouTubeAudioFetch {
+        { videoId, directory in
+            let file = directory.appending(path: "yt-\(videoId).m4a", directoryHint: .notDirectory)
+            try Data("fetched audio".utf8).write(to: file)
+            calls.withLock { $0.append(file) }
+            return file
+        }
+    }
+
+    /// `POST /jobs` #0 (the `cacheOnly` check) says there's no analysis yet.
+    private static let notCached: @Sendable (Int) -> (Int, Data)? = { earlier in
+        earlier == 0 ? (404, SampleJSON.notFound) : nil
     }
 
     /// A pending recording with a few bytes in it.
@@ -443,10 +487,90 @@ struct TranscriptionServiceTests {
         await service.pollingTask(for: started)?.value
     }
 
+    // MARK: - Device YouTube fetch (T-710)
+
+    @Test func deviceFetchUploadsTheAudioAndDeletesIt() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let log = RequestLog()
+        let calls = OSAllocatedUnfairLock<[URL]>(initialState: [])
+        let service = makeService(
+            deviceYoutubeFetch: true,
+            youTubeAudio: fakeFetch(calls),
+            happyPath(log: log, jobStatuses: ["complete"], createJob: Self.notCached)
+        )
+
+        let started = try await service.startYouTube(Self.video)
+        await service.pollingTask(for: started)?.value
+
+        #expect(Array(log.routes.prefix(4)) == ["POST /jobs", "POST /uploads", "PUT /put/upload-1", "POST /jobs"])
+        let bodies = try jobBodies(log)
+        #expect(bodies[0] == ["source": "youtube", "videoId": "dQw4w9WgXcQ", "cacheOnly": true])
+        #expect(bodies[1] == ["source": "youtube", "videoId": "dQw4w9WgXcQ", "uploadId": "upload-1", "title": "Never Gonna Give You Up"])
+        let fetched = try #require(calls.withLock { $0.first })
+        #expect(FileManager.default.fileExists(atPath: fetched.path(percentEncoded: false)) == false)
+        let saved = try #require(try item(trackId))
+        #expect(saved.status == .ready)
+        #expect(saved.localAudioPath == nil)
+    }
+
+    @Test func deviceFetchReusesACachedAnalysisWithoutDownloading() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let log = RequestLog()
+        let calls = OSAllocatedUnfairLock<[URL]>(initialState: [])
+        let service = makeService(
+            deviceYoutubeFetch: true,
+            youTubeAudio: fakeFetch(calls),
+            happyPath(log: log, jobStatuses: ["complete"])
+        )
+
+        let started = try await service.startYouTube(Self.video)
+        await service.pollingTask(for: started)?.value
+
+        #expect(calls.withLock { $0.isEmpty })
+        #expect(log.routes.contains("POST /uploads") == false)
+        #expect(try jobBodies(log) == [["source": "youtube", "videoId": "dQw4w9WgXcQ", "cacheOnly": true]])
+        #expect(try item(trackId)?.status == .ready)
+    }
+
+    @Test func failedDeviceFetchFallsBackToTheServerFetch() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let log = RequestLog()
+        let service = makeService(
+            deviceYoutubeFetch: true,
+            youTubeAudio: { _, _ in throw URLError(.badServerResponse) },
+            happyPath(log: log, jobStatuses: ["complete"], createJob: Self.notCached)
+        )
+
+        let started = try await service.startYouTube(Self.video)
+        await service.pollingTask(for: started)?.value
+
+        #expect(log.routes.contains("POST /uploads") == false)
+        #expect(try jobBodies(log).last == ["source": "youtube", "videoId": "dQw4w9WgXcQ"])
+        #expect(try item(trackId)?.status == .ready)
+    }
+
+    @Test func deviceFetchIsOffUnlessTheServerTurnsItOn() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let log = RequestLog()
+        let calls = OSAllocatedUnfairLock<[URL]>(initialState: [])
+        let service = makeService(
+            deviceYoutubeFetch: false,
+            youTubeAudio: fakeFetch(calls),
+            happyPath(log: log, jobStatuses: ["complete"])
+        )
+
+        let started = try await service.startYouTube(Self.video)
+        await service.pollingTask(for: started)?.value
+
+        #expect(calls.withLock { $0.isEmpty })
+        #expect(try jobBodies(log) == [["source": "youtube", "videoId": "dQw4w9WgXcQ"]])
+    }
+
     @Test func contentTypes() {
         #expect(Transcription.contentType(forExtension: "M4A") == "audio/mp4")
         #expect(Transcription.contentType(forExtension: "mp3") == "audio/mpeg")
         #expect(Transcription.contentType(forExtension: "wav") == "audio/wav")
+        #expect(Transcription.contentType(forExtension: "webm") == "audio/webm")
         #expect(Transcription.contentType(forExtension: "aiff") == nil)
     }
 }

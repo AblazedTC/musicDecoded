@@ -54,6 +54,7 @@ struct MusicDecodedApp: App {
                 analysisStore: analysisStore,
                 audioDirectory: audioDirectory,
                 backgroundActivity: { name in AppBackgroundActivity.begin(name) },
+                youTubeAudio: YouTubeAudio.fetch,
                 // Sync trigger: after a job completes (PLAN.md §5.2).
                 onJobComplete: { sync.requestSync() }
             )
