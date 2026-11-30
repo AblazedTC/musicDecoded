@@ -65,7 +65,8 @@ struct TranscriptionServiceTests {
     /// The `POST /jobs` bodies, in order, as JSON objects.
     private func jobBodies(_ log: RequestLog) throws -> [NSDictionary] {
         try log.all.filter { $0.route == "POST /jobs" }.map { entry in
-            try #require(try JSONSerialization.jsonObject(with: try #require(entry.body)) as? NSDictionary)
+            let object = try JSONSerialization.jsonObject(with: entry.body ?? Data())
+            return try #require(object as? NSDictionary)
         }
     }
 
