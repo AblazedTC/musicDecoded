@@ -22,6 +22,7 @@ class Limits(BaseModel):
 class ClientConfig(BaseModel):
     offlineStreamAudio: bool
     soundcloudEnabled: bool
+    deviceYoutubeFetch: bool
     maxUploadBytes: int
     plan: Literal["free", "pro"]
     limits: Limits
@@ -44,5 +45,6 @@ def config(user: Annotated[User, Depends(current_user)],
            r: Annotated[redis.Redis, Depends(get_redis)]) -> ClientConfig:
     s = get_settings()
     return ClientConfig(offlineStreamAudio=s.offline_stream_audio, soundcloudEnabled=s.soundcloud_enabled,
+                        deviceYoutubeFetch=s.device_youtube_fetch,
                         maxUploadBytes=MAX_UPLOAD_BYTES, plan=effective_plan(user),
                         limits=Limits(dailyJobs=daily_limit(user), jobsUsedToday=jobs_used_today(r, user)))

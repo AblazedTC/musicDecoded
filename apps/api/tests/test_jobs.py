@@ -169,3 +169,63 @@ def test_job_responses_include_track_metadata(client, guest):
     mark_analyzed(job["trackId"])
     hit = client.post("/jobs", headers=other_guest(client), json={"source": "youtube", "videoId": VIDEO}).json()
     assert (hit["title"], hit["thumbnailUrl"], hit["durationSec"]) == expected
+
+
+# T-710: YouTube audio fetched on the device
+
+def test_cache_only_youtube_is_404_without_queueing_or_quota(client, guest, redis_fake):
+    headers, body = guest
+    r = client.post("/jobs", headers=headers, json={"source": "youtube", "videoId": VIDEO, "cacheOnly": True})
+    assert (r.status_code, r.json()["code"]) == (404, "not_found")
+    assert queued(redis_fake) == [] and redis_fake.get(rate_key(body["userId"])) is None
+
+
+def test_cache_only_youtube_hit_is_200(client, guest, redis_fake):
+    headers, _ = guest
+    track_id = client.post("/jobs", headers=headers, json={"source": "youtube", "videoId": VIDEO}).json()["trackId"]
+    mark_analyzed(track_id)
+    r = client.post("/jobs", headers=headers, json={"source": "youtube", "videoId": VIDEO, "cacheOnly": True})
+    assert r.status_code == 200 and r.json()["status"] == "complete" and r.json()["trackId"] == track_id
+
+
+def test_cache_only_is_youtube_only(client, guest):
+    r = client.post("/jobs", headers=guest[0], json={"source": "file", "uploadId": "x", "cacheOnly": True})
+    assert r.status_code == 400
+
+
+def test_device_fetched_youtube_needs_the_flag(client, guest):
+    headers, _ = guest
+    r = client.post("/jobs", headers=headers, json={"source": "youtube", "videoId": VIDEO,
+                                                   "uploadId": upload(client, headers)})
+    assert (r.status_code, r.json()["code"]) == (403, "feature_disabled")
+
+
+def test_device_fetched_youtube_is_queued_with_upload_and_cached_by_video_id(client, guest, redis_fake, monkeypatch):
+    monkeypatch.setattr(get_settings(), "device_youtube_fetch", True)
+    headers, _ = guest
+    upload_id = upload(client, headers)
+    r = client.post("/jobs", headers=headers, json={"source": "youtube", "videoId": VIDEO, "uploadId": upload_id,
+                                                   "title": "Comet"})
+    assert r.status_code == 202
+    job = r.json()
+    assert (job["title"], job["thumbnailUrl"]) == ("Comet", f"https://i.ytimg.com/vi/{VIDEO}/hqdefault.jpg")
+    msg = queued(redis_fake)[0]
+    assert (msg["source"], msg["videoId"], msg["uploadKey"]) == ("youtube", VIDEO, f"uploads/{upload_id}")
+    with SessionLocal() as db:
+        assert db.get(Track, uuid.UUID(job["trackId"])).dedupe_key == f"yt:{VIDEO}"
+    mark_analyzed(job["trackId"])
+    other = other_guest(client)
+    hit = client.post("/jobs", headers=other, json={"source": "youtube", "videoId": VIDEO, "cacheOnly": True})
+    assert hit.status_code == 200 and hit.json()["trackId"] == job["trackId"]
+
+
+def test_device_fetched_youtube_with_foreign_upload_is_404(client, guest, monkeypatch):
+    monkeypatch.setattr(get_settings(), "device_youtube_fetch", True)
+    foreign = upload(client, other_guest(client))
+    r = client.post("/jobs", headers=guest[0], json={"source": "youtube", "videoId": VIDEO, "uploadId": foreign})
+    assert r.status_code == 404
+
+
+def test_webm_uploads_are_accepted(client, guest):
+    r = client.post("/uploads", headers=guest[0], json={"contentType": "audio/webm", "sizeBytes": 10, "sha256": SHA})
+    assert r.status_code == 201
