@@ -643,13 +643,13 @@ Small, self-contained tasks for new contributors. Each one has a GitHub issue la
 - Lane: contracts → api → worker → android / ios · Status: in-progress · Owner: claude · Deps: —
 - Goal: Owner decision 2026-11-22: do what Chord ai does (Android 2.8.19 bundles yt-dlp 2026.7.4 via Chaquopy, `player_client: [android, web]`, `bestaudio[filesize<50M]`). A phone's residential IP avoids the datacenter bot check (PLAN.md R-8, T-309). Supersedes T-308's "no downloads from the device" when the flag is on; R-1 / T-501 still decide store builds.
 - Acceptance:
-  - [ ] contracts: `JobRequest` for `youtube` accepts an optional `uploadId` (audio fetched on the device); `ClientConfig.deviceYoutubeFetch` (boolean)
-  - [ ] api: `deviceYoutubeFetch` from env `DEVICE_YOUTUBE_FETCH` (default false); a youtube job with `uploadId` is still cached by `videoId`; tested
-  - [ ] worker: a youtube job with `uploadId` analyzes the upload and skips yt-dlp; without one, the server fetch stays as the fallback; tested
-  - [ ] android: when the flag is on, fetch bestaudio with yt-dlp in Chaquopy (android client, no JS runtime needed), upload, start the job with `videoId` + `uploadId`, delete the local file unless `offlineStreamAudio`; on fetch failure, fall back to a plain `videoId` job
+  - [x] contracts: `JobRequest` for `youtube` accepts an optional `uploadId` (audio fetched on the device); `ClientConfig.deviceYoutubeFetch` (boolean)
+  - [x] api: `deviceYoutubeFetch` from env `DEVICE_YOUTUBE_FETCH` (default false); a youtube job with `uploadId` is still cached by `videoId`; tested
+  - [x] worker: a youtube job with `uploadId` analyzes the upload and skips yt-dlp; without one, the server fetch stays as the fallback; tested
+  - [x] android: when the flag is on, fetch bestaudio with yt-dlp in Chaquopy (YouTube's JS challenges run in a bundled QuickJS), upload, start the job with `videoId` + `uploadId`, delete the local file unless `offlineStreamAudio`; on fetch failure, fall back to a plain `videoId` job
   - [ ] ios: same behavior; try YouTubeKit (native Swift InnerTube) before embedding Python
-  - [ ] PLAN.md D-8 / R-8 updated to describe the device fetch
-- Notes: New deps: Chaquopy + yt-dlp (Android) and YouTubeKit (iOS), because neither platform can fetch YouTube streams natively. yt-dlp fixes now ship as app updates; the server fallback covers the gap.
+  - [x] PLAN.md D-8 / R-8 updated to describe the device fetch
+- Notes: New deps: Chaquopy + yt-dlp (Android) and YouTubeKit (iOS), because neither platform can fetch YouTube streams natively. yt-dlp fixes now ship as app updates; the server fallback covers the gap. 2026-11-30: since late 2026 YouTube serves no usable formats to any client without a JS runtime (the `android` client gets SABR-only streams), so Android also bundles QuickJS (quickjs-ng v0.18.0 static linux builds as `jniLibs/*/libqjs.so`) + `yt-dlp-ejs==0.8.0`; verified with `YtDlpAudioFetcherTest` on the Pixel_8 emulator (5.9 s). Android always deletes the local file (the server stores audio when `offlineStreamAudio` is on). Remaining: iOS. It can't spawn a subprocess, so qjs can't be reused; try YouTubeKit, else JavaScriptCore for the challenges. Build/test through `.github/workflows/ios.yml` (macOS runner).
 
 ### T-711 Run the analysis models on the device (later)
 - Lane: worker → android / ios · Status: todo · Owner: — · Deps: T-710, T-115
