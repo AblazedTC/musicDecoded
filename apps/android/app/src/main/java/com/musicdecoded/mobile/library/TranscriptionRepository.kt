@@ -9,6 +9,7 @@ import com.musicdecoded.mobile.network.JobRequest
 import com.musicdecoded.mobile.network.JobStatus
 import com.musicdecoded.mobile.network.TranscriptionApiService
 import com.musicdecoded.mobile.network.UploadRequest
+import com.musicdecoded.mobile.sources.youtube.YouTubeAudioFetcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -59,6 +60,8 @@ class TranscriptionRepository(
     private val clock: () -> Instant = Instant::now,
     /** Called when a job finished and its analysis is saved (triggers a sync, PLAN.md §5.2). */
     private val onJobComplete: () -> Unit = {},
+    /** Fetches YouTube audio on this device when `ClientConfig.deviceYoutubeFetch` is on (T-710). */
+    private val youTubeFetcher: YouTubeAudioFetcher? = null,
 ) {
     private val audioDir = File(filesDir, "audio")
     private val _jobs = MutableStateFlow<Map<String, Job>>(emptyMap())
@@ -101,11 +104,11 @@ class TranscriptionRepository(
     }
 
     /**
-     * Requests the analysis of a YouTube video (T-304a): no upload, the worker fetches the audio by
-     * [videoId]. Same LibraryItem + polling as [start]; no local audio is kept (PLAN.md R-1).
+     * Requests the analysis of a YouTube video (T-304a, T-710, see [youTubeJob]). Same LibraryItem +
+     * polling as [start]; no local audio is kept (PLAN.md R-1).
      */
     suspend fun startYouTube(videoId: String, title: String, thumbnailUrl: String?, durationSec: Double?): String = userFacing {
-        val job = auth.authorized { api.createJob(it, youTubeJob(videoId)) }
+        val job = youTubeJob(videoId, title)
         val now = clock()
         val existing = dao.get(job.trackId)
         val item = (existing ?: LibraryItem(
@@ -152,7 +155,7 @@ class TranscriptionRepository(
         try {
             if (item.source == Source.YOUTUBE) {
                 val videoId = item.sourceRef ?: throw TranscriptionException(GENERIC)
-                return@userFacing begin(item, auth.authorized { api.createJob(it, youTubeJob(videoId)) })
+                return@userFacing begin(item, youTubeJob(videoId, item.title))
             }
             if (item.source == Source.SOUNDCLOUD) {
                 val url = item.sourceRef ?: throw TranscriptionException(GENERIC)
@@ -248,7 +251,39 @@ class TranscriptionRepository(
         scheduler.schedule(job.trackId, replace = true)
     }
 
-    private fun youTubeJob(videoId: String) = JobRequest(Source.YOUTUBE, videoId = videoId)
+    /**
+     * The job for a YouTube video. With `deviceYoutubeFetch` on (T-710), a cached analysis is reused as
+     * is; otherwise the audio is fetched on this device (a home IP, so no bot check, PLAN.md R-8),
+     * uploaded and deleted. If the device can't fetch it, the worker fetches it by [videoId] as before.
+     */
+    private suspend fun youTubeJob(videoId: String, title: String): Job {
+        val serverFetch = JobRequest(Source.YOUTUBE, videoId = videoId)
+        val fetcher = youTubeFetcher
+        if (fetcher == null || auth.config.value?.deviceYoutubeFetch != true) return createJob(serverFetch)
+        try {
+            return createJob(JobRequest(Source.YOUTUBE, videoId = videoId, cacheOnly = true))
+        } catch (e: ApiException) {
+            if (e.status != 404) throw e
+        }
+        val file = try {
+            fetcher.fetch(videoId, File(audioDir, "youtube"))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return createJob(serverFetch)
+        }
+        try {
+            val uploadId = upload(file)
+            return createJob(JobRequest(Source.YOUTUBE, videoId = videoId, uploadId = uploadId, title = title))
+        } catch (e: ApiException) {
+            if (e.error.code != "feature_disabled") throw e
+            return createJob(serverFetch) // the server turned device fetching off since the config was read
+        } finally {
+            withContext(Dispatchers.IO) { file.delete() }
+        }
+    }
+
+    private suspend fun createJob(request: JobRequest): Job = auth.authorized { api.createJob(it, request) }
 
     private fun soundCloudJob(url: String) = JobRequest(Source.SOUNDCLOUD, soundcloudUrl = url)
 
@@ -321,6 +356,7 @@ class TranscriptionRepository(
             "wav" -> "audio/wav"
             "flac" -> "audio/flac"
             "ogg", "oga", "opus" -> "audio/ogg"
+            "webm" -> "audio/webm"
             else -> null
         }
 

@@ -14,6 +14,8 @@ data class ClientConfig(
     val soundcloudEnabled: Boolean = false,
     val plan: Plan,
     val limits: Limits,
+    /** T-710: fetch YouTube audio on this device and upload it. */
+    val deviceYoutubeFetch: Boolean = false,
 ) {
     /** For display and upsell only; the server enforces them. */
     @Serializable

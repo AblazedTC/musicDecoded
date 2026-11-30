@@ -3,6 +3,8 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
+    // Python on the device, to run yt-dlp there (T-710): see the chaquopy block below.
+    alias(libs.plugins.chaquopy)
 }
 
 /** `-PlocalRelease`: sign the release with the debug key as `….local` (see the release build type). */
@@ -35,6 +37,10 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+        // Chaquopy ships a Python runtime per ABI (T-710): 64-bit phones + the x86_64 emulator.
+        // Python 3.13 has no 32-bit build, so 32-bit-only phones can't install the app.
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+
         // Release base URL: override with -PapiBaseUrl=... until the production host is decided.
         val releaseApiBaseUrl = (project.findProperty("apiBaseUrl") as String?) ?: "https://api.musicdecoded.app"
         buildConfigField("String", "API_BASE_URL", "\"$releaseApiBaseUrl\"")
@@ -45,6 +51,10 @@ android {
             ?: providers.environmentVariable("REVENUECAT_ANDROID_API_KEY").orNull ?: ""
         buildConfigField("String", "REVENUECAT_API_KEY", "\"$revenueCatApiKey\"")
     }
+
+    // libqjs.so is the QuickJS executable (quickjs-ng v0.18.0, static linux builds), not a library. Android
+    // only lets apps run files from nativeLibraryDir, and extracts them there only with legacy packaging.
+    packaging { jniLibs { useLegacyPackaging = true } }
 
     signingConfigs {
         if (uploadStoreFile != null) {
@@ -111,6 +121,20 @@ android {
                 |""".trimMargin(),
             )
             getByName("release").res.srcDir(generated)
+        }
+    }
+}
+
+// T-710: yt-dlp runs on the phone, so YouTube sees a home IP instead of our datacenter (PLAN.md R-8).
+// Kotlin can't extract YouTube streams itself; yt-dlp is the maintained extractor the worker already uses.
+// Bump the pin with the worker's (apps/worker/requirements.txt) whenever extraction breaks.
+chaquopy {
+    defaultConfig {
+        version = "3.13"
+        // yt-dlp-ejs: the YouTube challenge scripts, run by QuickJS (src/main/jniLibs/*/libqjs.so).
+        pip {
+            install("yt-dlp==2026.10.26")
+            install("yt-dlp-ejs==0.8.0")
         }
     }
 }
