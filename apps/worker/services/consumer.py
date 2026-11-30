@@ -281,6 +281,8 @@ class Consumer:
             self._live(job_id, status="processing", stage=None, progress=0, error=None)
             if source in STREAMING:
                 url, source_ref = fetch.source_url(msg)
+                if msg.get("uploadKey"):  # the device already fetched it (T-710): analyze the upload, skip yt-dlp
+                    url = None
             elif source in ("file", "recording") and msg.get("uploadKey"):
                 url, source_ref = None, None
             else:
@@ -328,7 +330,7 @@ class Consumer:
                 self.s3.put_object(Bucket=self.bucket, Key=key, ContentType="application/json",
                                    Body=json.dumps(doc, separators=(",", ":")).encode())
                 self.jobs.save_track(track_id, key, doc["meta"]["analyzerVersion"], doc["meta"]["durationSec"])
-                if url and self.store_stream_audio:
+                if source in STREAMING and self.store_stream_audio:
                     self._store_audio(track_id, src, tmp_dir / "extracted.m4a")
             # Leaving the with-block deletes the fetched audio unless it was stored above.
             self.jobs.complete(job_id)
